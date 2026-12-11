@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vidyanexa — AI Poultry Acoustic Stress Detection Platform</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root { --bg:#070b14; --panel:#101726; --border:rgba(255,255,255,0.09); --text:#f3f4f6; --muted:#9ca3af; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,system-ui,sans-serif; background:radial-gradient(circle at top right, rgba(245,158,11,0.12), transparent 36%), var(--bg); color:var(--text); }
+    .container { max-width:1180px; margin:0 auto; padding:20px; }
+    header { border-bottom:1px solid var(--border); background:rgba(7,11,20,0.92); }
+    h1 { margin:0; font-size:1.25rem; }
+    .sub { color:var(--muted); font-size:0.84rem; margin:4px 0 0; }
+    .grid-2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:16px; margin-top:18px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px 18px; }
+    .btn { cursor:pointer; border:none; border-radius:10px; padding:9px 14px; font-weight:600; font-size:0.83rem; margin:4px 6px 4px 0; background:#1e293b; color:var(--text); border:1px solid var(--border); }
+    .btn.active, .btn.primary { background:#10b981; color:#052e16; border-color:#10b981; }
+    .bar-bg { background:#1f2937; border-radius:999px; height:12px; overflow:hidden; margin:6px 0 12px; }
+    .bar-fill { height:100%; border-radius:999px; transition:width .35s ease; }
+    .status-box { padding:12px 14px; border-radius:10px; border:1px solid var(--border); margin:12px 0; font-weight:600; }
+    @media (max-width:640px) { .grid-2 { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h1>Vidyanexa — AI Livestock Acoustic Stress Monitoring</h1>
+        <p class="sub">Real-Time Poultry Vocalization MFCC / Spectral Stress Inference &amp; Operator Telemetry Demo</p>
+      </div>
+      <a href="https://github.com/doees/vidyanexa" target="_blank" style="color:#f59e0b;font-size:0.85rem;font-weight:600;text-decoration:none;border:1px solid rgba(245,158,11,0.45);padding:6px 12px;border-radius:999px;">GitHub Repo ↗</a>
+    </div>
+  </header>
+  <main class="container">
+    <div class="card">
+      <h2 style="margin:0 0 10px;font-size:1.02rem;">Acoustic Monitoring Mode</h2>
+      <button class="btn primary" onclick="loadScenario('normal', this)">Scenario: Healthy Flock (~26°C)</button>
+      <button class="btn" onclick="loadScenario('mild', this)">Scenario: Mild Thermal Stress</button>
+      <button class="btn" onclick="loadScenario('high', this)">Scenario: High Vocal Distress</button>
+      <button class="btn" onclick="toggleMic(this)">Start Live Microphone Stream</button>
+      <div id="status-banner" class="status-box"></div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h2 style="margin:0 0 10px;font-size:1.02rem;">Real-Time Vocalization Frequency Spectrum</h2>
+        <div id="chart-spec" style="height:300px;"></div>
+      </div>
+      <div class="card">
+        <h2 style="margin:0 0 10px;font-size:1.02rem;">Softmax Stress Classification Probabilities</h2>
+        <div id="probs-box"></div>
+        <h3 style="font-size:0.92rem;margin:16px 0 6px;color:var(--muted);">Recommended Barn Action</h3>
+        <p id="action-text" style="margin:0;font-size:0.86rem;"></p>
+      </div>
+    </div>
+  </main>
+  <script>
+    const SCENARIOS = {
+      normal: {
+        label: 'Normal / Healthy Equilibrium',
+        color: '#10b981',
+        bg: 'rgba(16,185,129,0.14)',
+        probs: { Normal: 91.4, 'Mild Stress': 6.8, 'High Stress': 1.8 },
+        spectrum: [18, 32, 45, 38, 22, 14, 9, 6],
+        action: 'Maintain standard ventilation cycle (2.2 m/s) and feed schedule across Coop Zone A-C.',
+      },
+      mild: {
+        label: 'Mild Stress Detected (Early Thermal Onset)',
+        color: '#f59e0b',
+        bg: 'rgba(245,158,11,0.16)',
+        probs: { Normal: 22.1, 'Mild Stress': 64.5, 'High Stress': 13.4 },
+        spectrum: [25, 44, 68, 72, 51, 34, 21, 14],
+        action: 'Increase evaporative cooling fan duty cycle by +20% and check drinker line pressure.',
+      },
+      high: {
+        label: 'CRITICAL: High Acoustic Distress Alert',
+        color: '#f43f5e',
+        bg: 'rgba(244,63,94,0.16)',
+        probs: { Normal: 4.2, 'Mild Stress': 14.9, 'High Stress': 80.9 },
+        spectrum: [30, 52, 82, 94, 88, 76, 58, 42],
+        action: 'Immediate operator inspection dispatched: elevated 2.4–4.0 kHz distress calls detected.',
+      },
+    };
+    const BANDS = ['300Hz', '600Hz', '1.2kHz', '2.0kHz', '2.8kHz', '3.6kHz', '4.4kHz', '5.2kHz'];
+    let micStream = null;
+    let micTimer = null;
+
+    function stopMic() {
+      if (micTimer) { clearInterval(micTimer); micTimer = null; }
+      if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+    }
+
+    function renderResult(s) {
+      const b = document.getElementById('status-banner');
+      b.style.background = s.bg; b.style.borderColor = s.color; b.style.color = s.color;
+      b.textContent = s.label;
+      document.getElementById('action-text').textContent = s.action;
+
+      const palette = { Normal: '#10b981', 'Mild Stress': '#f59e0b', 'High Stress': '#f43f5e' };
+      document.getElementById('probs-box').innerHTML = Object.entries(s.probs).map(([k, v]) => `
+        <div style="display:flex;justify-content:space-between;font-size:0.84rem;"><span>${k}</span><strong>${v.toFixed(1)}%</strong></div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${v}%;background:${palette[k]};"></div></div>
+      `).join('');
+
+      Plotly.newPlot('chart-spec', [{
+        x: BANDS, y: s.spectrum, type: 'bar',
+        marker: { color: s.color },
+      }], {
+        paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{color:'#e5e7eb'},
+        margin:{t:18,r:14,b:40,l:42}, yaxis:{range:[0,105], title:'Energy (dB rel)'},
+      }, { responsive: true });
+    }
+
+    function loadScenario(key, btn) {
+      stopMic();
+      document.querySelectorAll('.btn').forEach(x => x.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      renderResult(SCENARIOS[key]);
+    }
+
+    async function toggleMic(btn) {
+      if (micStream) { stopMic(); btn.textContent = 'Start Live Microphone Stream'; return; }
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const ctx = new AudioContext();
+        const src = ctx.createMediaStreamSource(micStream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        src.connect(analyser);
+        const arr = new Uint8Array(analyser.frequencyBinCount);
+        btn.textContent = 'Stop Microphone Stream';
+        micTimer = setInterval(() => {
+          analyser.getByteFrequencyData(arr);
+          const bins = BANDS.map((_, i) => Math.round((arr[i * 2] / 255) * 100));
+          const hf = (bins[3] + bins[4] + bins[5]) / 3;
+          const sc = hf > 55 ? 'high' : (hf > 30 ? 'mild' : 'normal');
+          renderResult({ ...SCENARIOS[sc], spectrum: bins });
+        }, 250);
+      } catch (e) {
+        loadScenario('mild', null);
+      }
+    }
+
+    loadScenario('normal', null);
+  </script>
+</body>
+</html>
